@@ -25,6 +25,7 @@ final class DimmingController {
     // Non-nil exactly while dimming runs.
     private var tracker: WindowTracking?
     private var focusedWindowID: CGWindowID?
+    private var isSuppressed = false
     private var cancellables = Set<AnyCancellable>()
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var appearanceObservation: NSKeyValueObservation?
@@ -36,6 +37,7 @@ final class DimmingController {
     private var intensityWork: DispatchWorkItem?
     private var appearanceWork: DispatchWorkItem?
     private var screenChangeWork: DispatchWorkItem?
+    private var suppressionCheck: DispatchWorkItem?
 
     var isDimming: Bool { tracker != nil }
 
@@ -129,13 +131,17 @@ final class DimmingController {
             NSLog("Dimsum: Failed to start window tracking: \(error)")
             stopDimming()
         }
+        if isDimming && preferences.pauseOnFloatingWindows {
+            scheduleSuppressionCheck()
+        }
     }
 
     private func stopDimming() {
         tracker?.stopTracking()
         tracker = nil
         focusedWindowID = nil
-        for work: PendingWork in [\.reorderWork, \.retryWork] {
+        isSuppressed = false
+        for work: PendingWork in [\.reorderWork, \.retryWork, \.suppressionCheck] {
             cancel(work)
         }
         overlayManager.removeAllOverlays()
@@ -151,11 +157,17 @@ final class DimmingController {
         NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
-    private func orderBehindFocusedWindow() {
+    private var isShowingOverlays: Bool {
+        isDimming && !isSuppressed && focusedWindowID != nil
+    }
+
+    private func orderBehindFocusedWindow(suppressed: Bool? = nil) {
         guard isDimming else { return }
 
         if let windowID = focusedWindowID {
-            if frontmostAppHasFullScreenWindow() {
+            let suppressed = suppressed ?? shouldSuppressDimming()
+            isSuppressed = suppressed
+            if suppressed {
                 overlayManager.hideAllOverlays()
                 return
             }
@@ -165,18 +177,46 @@ final class DimmingController {
                 animated: true
             )
         } else {
+            isSuppressed = false
             overlayManager.hideAllOverlays()
         }
     }
 
-    private func frontmostAppHasFullScreenWindow() -> Bool {
+    private func refreshSuppressionIfChanged() {
+        guard spaceTransitionWork == nil, focusedWindowID != nil else { return }
+        let suppressed = shouldSuppressDimming()
+        if suppressed != isSuppressed {
+            orderBehindFocusedWindow(suppressed: suppressed)
+        }
+    }
+
+    private func shouldSuppressDimming() -> Bool {
+        let windows = windowEnumerator.visibleWindows()
+        if preferences.pauseOnFloatingWindows && windows.contains(where: \.isAlwaysOnTop) {
+            return true
+        }
+        return frontmostAppHasFullScreenWindow(in: windows)
+    }
+
+    private func frontmostAppHasFullScreenWindow(in windows: [WindowInfo]) -> Bool {
         guard let frontPID = frontmostPID() else { return false }
         let screenFrames = NSScreen.screens.map(\.frame)
-        return windowEnumerator.visibleWindows().contains { window in
-            window.ownerPID == frontPID && screenFrames.contains { frame in
+        return windows.contains { window in
+            window.layer == 0 && window.ownerPID == frontPID && screenFrames.contains { frame in
                 abs(window.bounds.width - frame.width) < 2
                     && window.bounds.height >= frame.height - 50
             }
+        }
+    }
+
+    /// macOS emits no notification when a window's level changes (e.g. toggling
+    /// Always on Top in-place) or when a background app opens or closes a
+    /// floating window. Re-check lightly while dimming runs so we catch both.
+    private func scheduleSuppressionCheck() {
+        reschedule(\.suppressionCheck, after: 1.0) { controller in
+            guard controller.isDimming, controller.preferences.pauseOnFloatingWindows else { return }
+            controller.refreshSuppressionIfChanged()
+            controller.scheduleSuppressionCheck()
         }
     }
 
@@ -188,7 +228,7 @@ final class DimmingController {
         preferences.dimmingIntensityDidChange
             .sink { [weak self] _ in
                 self?.reschedule(\.intensityWork, after: 0.05) { controller in
-                    guard controller.isDimming else { return }
+                    guard controller.isShowingOverlays else { return }
                     controller.overlayManager.updateIntensity(controller.currentIntensity, animated: false)
                 }
             }
@@ -201,6 +241,18 @@ final class DimmingController {
                 } else {
                     self?.stopDimming()
                 }
+            }
+            .store(in: &cancellables)
+
+        preferences.pauseOnFloatingWindowsDidChange
+            .sink { [weak self] enabled in
+                guard let self, self.isDimming else { return }
+                if enabled {
+                    self.scheduleSuppressionCheck()
+                } else {
+                    self.cancel(\.suppressionCheck)
+                }
+                self.orderBehindFocusedWindow()
             }
             .store(in: &cancellables)
     }
@@ -236,7 +288,7 @@ final class DimmingController {
 
         appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             self?.reschedule(\.appearanceWork, after: 0.1) { controller in
-                guard controller.isDimming else { return }
+                guard controller.isShowingOverlays else { return }
                 controller.overlayManager.updateIntensity(controller.currentIntensity, animated: true)
             }
         }
@@ -298,7 +350,10 @@ extension DimmingController: WindowTrackerDelegate {
     }
 
     func focusedWindowDidChange(to windowID: CGWindowID?) {
-        guard windowID != focusedWindowID else { return }
+        if windowID == focusedWindowID {
+            refreshSuppressionIfChanged()
+            return
+        }
         focusedWindowID = windowID
         // A Space change in progress resolves focus again once it settles.
         guard spaceTransitionWork == nil else { return }

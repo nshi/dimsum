@@ -48,6 +48,27 @@ final class AppFlowTests: XCTestCase {
         XCTAssertEqual(accessibilityLabel(of: toggle), "Enable Dimming")
     }
 
+    func testPauseOnFloatingWindowsSwitchTogglesPreferenceAndIsLabeled() throws {
+        let (app, _) = launchApp()
+        let popoverView = try showPopoverContent(of: app)
+        let toggle = try XCTUnwrap(
+            findAccessibilityElement(under: popoverView) {
+                $0.accessibilityIdentifier?() == "pauseOnFloatingWindows"
+                    && $0.accessibilityRole?() == .checkBox
+            },
+            "No Pause on Floating Windows switch in the popover"
+        )
+
+        XCTAssertEqual(accessibilityLabel(of: toggle), "Pause on Floating Windows")
+        XCTAssertTrue(harness.preferences.pauseOnFloatingWindows)
+
+        _ = toggle.accessibilityPerformPress?()
+        XCTAssertFalse(harness.preferences.pauseOnFloatingWindows)
+
+        _ = toggle.accessibilityPerformPress?()
+        XCTAssertTrue(harness.preferences.pauseOnFloatingWindows)
+    }
+
     func testPermissionPromptShowsUntilGrantedThenSettings() {
         harness.tracker.isTrusted = false
         let (app, controller) = launchApp()

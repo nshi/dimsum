@@ -22,6 +22,7 @@ final class PreferencesManagerTests: XCTestCase {
         let prefs = PreferencesManager(defaults: defaults)
         XCTAssertEqual(prefs.dimmingIntensity, 0.5, accuracy: 0.001)
         XCTAssertTrue(prefs.isDimmingEnabled)
+        XCTAssertTrue(prefs.pauseOnFloatingWindows)
         XCTAssertFalse(prefs.launchAtLogin)
     }
 
@@ -53,6 +54,19 @@ final class PreferencesManagerTests: XCTestCase {
         XCTAssertFalse(prefs2.isDimmingEnabled)
     }
 
+    func testPauseOnFloatingWindowsToggleAndUpgradeDefault() {
+        defaults.set(true, forKey: "dimsum.hasLaunched")
+        defaults.set(true, forKey: PreferencesManager.enabledKey)
+        defaults.set(0.5, forKey: PreferencesManager.intensityKey)
+
+        let upgraded = PreferencesManager(defaults: defaults)
+        XCTAssertTrue(upgraded.pauseOnFloatingWindows)
+
+        upgraded.pauseOnFloatingWindows = false
+        let reloaded = PreferencesManager(defaults: defaults)
+        XCTAssertFalse(reloaded.pauseOnFloatingWindows)
+    }
+
     func testKeyPrefix() {
         let prefs = PreferencesManager(defaults: defaults)
         prefs.dimmingIntensity = 0.7
@@ -70,11 +84,15 @@ final class PreferencesManagerTests: XCTestCase {
         prefs.dimmingIntensityDidChange
             .sink { _ in seen.append("intensity=\(prefs.dimmingIntensity)") }
             .store(in: &subscriptions)
+        prefs.pauseOnFloatingWindowsDidChange
+            .sink { _ in seen.append("pause=\(prefs.pauseOnFloatingWindows)") }
+            .store(in: &subscriptions)
 
         prefs.isDimmingEnabled = false
         prefs.dimmingIntensity = 0.3
         prefs.dimmingIntensity = 1.5
+        prefs.pauseOnFloatingWindows = false
 
-        XCTAssertEqual(seen, ["enabled=false", "intensity=0.3", "intensity=0.8"])
+        XCTAssertEqual(seen, ["enabled=false", "intensity=0.3", "intensity=0.8", "pause=false"])
     }
 }

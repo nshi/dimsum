@@ -38,5 +38,6 @@ protocol WindowEnumerating {
 protocol PreferencesManaging {
     var dimmingIntensity: Double { get set }
     var isDimmingEnabled: Bool { get set }
+    var pauseOnFloatingWindows: Bool { get set }
     var launchAtLogin: Bool { get set }
 }

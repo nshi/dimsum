@@ -31,6 +31,7 @@ Click the menu bar icon to open the popover:
 
 - **Enable Dimming** — master on/off toggle. When off, all overlays are removed.
 - **Dimming Intensity** — slider from 0 (no dim) to 1 (fully black). Changes apply in real time.
+- **Pause on Floating Windows** — automatically pauses dimming while an always-on-top or Picture-in-Picture window (such as a floating video call) is visible.
 - **Start on Login** — registers the app as a login item so it launches automatically. Requires the app to be in `/Applications`.
 
 The app dims all unfocused windows across all displays. Switching focus (click, Cmd+Tab) animates overlays smoothly. Full-screen apps and Space transitions are handled automatically.

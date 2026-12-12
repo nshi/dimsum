@@ -193,6 +193,70 @@ final class DimmingControllerTests: XCTestCase {
         assertAllOverlays(alpha: 0)
     }
 
+    func testAlwaysOnTopWindowHidesOverlays() {
+        harness.enumerator.windows = [alwaysOnTopWindow()]
+        let controller = harness.makeController()
+        controller.start()
+
+        assertAllOverlays(alpha: 0)
+    }
+
+    func testAlwaysOnTopWindowRespectsPauseOptionToggle() {
+        preferences.pauseOnFloatingWindows = false
+        harness.enumerator.windows = [alwaysOnTopWindow()]
+        let controller = harness.makeController()
+        controller.start()
+
+        let expected = adaptedIntensity(base: preferences.dimmingIntensity, isDarkMode: false)
+        assertAllOverlays(alpha: expected)
+
+        preferences.pauseOnFloatingWindows = true
+        assertAllOverlays(alpha: 0)
+
+        preferences.pauseOnFloatingWindows = false
+        assertAllOverlays(alpha: expected)
+    }
+
+    func testAlwaysOnTopWindowPausesAndResumesDimmingWithoutFocusChange() {
+        let controller = harness.makeController()
+        controller.start()
+        assertAllOverlays(alpha: adaptedIntensity(base: preferences.dimmingIntensity, isDarkMode: false))
+
+        harness.enumerator.windows = [alwaysOnTopWindow()]
+        scheduler.advance(by: 1)
+        assertAllOverlays(alpha: 0)
+
+        harness.enumerator.windows = []
+        scheduler.advance(by: 1)
+        assertAllOverlays(alpha: adaptedIntensity(base: preferences.dimmingIntensity, isDarkMode: false))
+    }
+
+    func testAlwaysOnTopWindowDetectedImmediatelyOnSameFocusedWindowRefresh() {
+        let controller = harness.makeController()
+        controller.start()
+        assertAllOverlays(alpha: adaptedIntensity(base: preferences.dimmingIntensity, isDarkMode: false))
+
+        harness.enumerator.windows = [alwaysOnTopWindow()]
+        tracker.refreshFocusedWindow()
+        assertAllOverlays(alpha: 0)
+    }
+
+    func testIntensityAndAppearanceChangesStayHiddenWhileAlwaysOnTopIsVisible() {
+        harness.enumerator.windows = [alwaysOnTopWindow()]
+        let controller = harness.makeController()
+        controller.start()
+        assertAllOverlays(alpha: 0)
+
+        preferences.dimmingIntensity = 0.3
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        scheduler.advance(by: 1)
+        assertAllOverlays(alpha: 0)
+
+        harness.enumerator.windows = []
+        scheduler.advance(by: 1)
+        assertAllOverlays(alpha: adaptedIntensity(base: 0.3, isDarkMode: true))
+    }
+
     func testSpaceChangeResolvesFocusAgain() {
         let controller = harness.makeController()
         controller.start()
@@ -326,6 +390,18 @@ final class DimmingControllerTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func alwaysOnTopWindow(id: CGWindowID = 999, pid: pid_t = 5555) -> WindowInfo {
+        WindowInfo(
+            windowID: id,
+            ownerPID: pid,
+            ownerName: "VideoCall",
+            bounds: CGRect(x: 100, y: 100, width: 400, height: 300),
+            layer: Int(CGWindowLevelForKey(.floatingWindow)),
+            alpha: 1,
+            isOnScreen: true
+        )
+    }
 
     private func makeWindow() -> NSWindow {
         let frame = NSScreen.screens[0].visibleFrame

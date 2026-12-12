@@ -10,6 +10,9 @@ struct WindowInfo {
     let alpha: CGFloat
     let isOnScreen: Bool
 
+    /// Whether this window floats above normal windows (e.g. Always on Top or Picture-in-Picture).
+    var isAlwaysOnTop: Bool { layer > 0 }
+
     /// Convert CoreGraphics top-left-origin rect to AppKit bottom-left-origin rect.
     var nsRect: NSRect {
         guard let screenHeight = NSScreen.screens.first?.frame.height else {
